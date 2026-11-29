@@ -140,7 +140,11 @@ void runtime_gamepad_read(RuntimeGamepadState *out);
 /* Forget held buttons and sticks: macOS stops delivering controller events (including releases) while the app is in
    the background, so a button held at focus loss would otherwise stay pressed for the game. */
 void runtime_gamepad_clear(void);
-void runtime_touch_pad_set(const RuntimeGamepadState *state);   /* on-screen touch controls (iOS) */
+/* On-screen touch controls: iOS (ios/Sources/touch_pad.m) and Android (the Java panel in TotkActivity) feed a second
+   state which runtime_gamepad_read merges with the physical controller. A press shorter than one read is latched as an
+   edge; the clear drops the state and its edges on focus loss / pause. */
+void runtime_touch_pad_set(const RuntimeGamepadState *state);
+void runtime_touch_pad_clear(void);
 /* Controller rumble and motion (opt-in TOTK_RUMBLE=1 / TOTK_GYRO=1): the game's hid side in runtime/hid_feedback.c, the
    Mac controller's haptics and motion sensors in runtime/gamepad_feedback.m. */
 #define RUNTIME_MOTION_MAX 32

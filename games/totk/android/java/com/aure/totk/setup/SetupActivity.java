@@ -1352,7 +1352,9 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     private void controls() {
         header("controls", Strings.CONTROLS, 0, null);
         Widgets.Panel list = panel(80, 186, 1040, 720, false, 28, 28);
-        for (String key : new String[]{"buttons", "rumble", "motion", "audio_latency", "game_language"}) settingRow(list, key);
+        // Eight rows share the 720 px panel: 8 * 76 + 7 * 8 = 664 = its inner height.
+        for (String key : new String[]{"buttons", "touch_controls", "touch_camera", "touch_sensitivity", "rumble", "motion",
+                "audio_latency", "game_language"}) settingRow(list, key);
         detailPanel();
         primary = settingRows.get("buttons");
         refreshSettings();
@@ -1361,17 +1363,27 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     /** One option row: a ‹ value › selector, or the sharpness slider bound to the current upscaler's value. */
     private void settingRow(LinearLayout parent, String key) {
         String labelKey = key.equals("sharpness") ? "sharpness_fsr" : key;
-        // Five Performance rows share the space below the preset cards; keep the last selector inside the panel.
-        float gap = Settings.option(labelKey).tab.equals(Settings.PERFORMANCE) ? 6 : 18;
-        Widgets.Row row = listRow(parent, "opt:" + key, Strings.optionLabel(labelKey), Strings.optionHint(labelKey), 92, gap);
+        // Five Performance rows share the space below the preset cards; the eight Controls rows share their panel.
+        String tab = Settings.option(labelKey).tab;
+        float gap = tab.equals(Settings.PERFORMANCE) ? 6 : tab.equals(Settings.CONTROLS) ? 8 : 18;
+        Widgets.Row row = listRow(parent, "opt:" + key, Strings.optionLabel(labelKey), Strings.optionHint(labelKey),
+                tab.equals(Settings.CONTROLS) ? 76 : 92, gap);
         row.setFocusableInTouchMode(true);   // a tap selects the row (and shows its detail); the arrows change it
-        if (key.equals("sharpness")) {
+        if (key.equals("sharpness") || key.equals("touch_sensitivity")) {
             Widgets.Slider slider = new Widgets.Slider(this, row, value -> {
-                String k = settings.sharpnessKey();
-                if (k != null && !row.dimmed()) { settings.set(k, String.valueOf(value)); changed(); }
+                if (row.dimmed()) return;
+                if (key.equals("sharpness")) {
+                    String k = settings.sharpnessKey();
+                    if (k != null) { settings.set(k, String.valueOf(value)); changed(); }
+                } else { settings.set(key, String.valueOf(value)); changed(); }
             });
             row.value(slider);
-            row.adjust(direction -> { String k = settings.sharpnessKey(); if (k != null) { settings.step(k, direction); changed(); } });
+            row.adjust(direction -> {
+                if (row.dimmed()) return;
+                if (key.equals("sharpness")) { String k = settings.sharpnessKey(); if (k != null) settings.step(k, direction); }
+                else settings.step(key, direction);
+                changed();
+            });
         } else {
             row.value(new Widgets.Selector(this, row));
             row.adjust(direction -> { settings.step(key, direction); changed(); });
@@ -1401,6 +1413,13 @@ public final class SetupActivity extends Activity implements SetupService.Listen
                 row.hint.setText(k == null ? Strings.NEEDS_UPSCALER : Strings.optionHint("sharpness_fsr"));
                 continue;
             }
+            if (key.equals("touch_sensitivity")) {
+                boolean on = settings.get("touch_controls").equals("on");
+                ((Widgets.Slider) value).set(settings.number(key));
+                row.dimmed(!on);
+                row.hint.setText(on ? Strings.optionHint(key) : Strings.TOUCH_NEEDS_ON);
+                continue;
+            }
             Settings.Option option = Settings.option(key);
             // Long lists (13 languages) get no pips: they would be wider than the value.
             int count = option.values.length <= 6 ? option.values.length : 0;
@@ -1408,6 +1427,11 @@ public final class SetupActivity extends Activity implements SetupService.Listen
             if (key.equals("latency")) {
                 row.dimmed(settings.latencyLocked());
                 row.hint.setText(settings.latencyLocked() ? Strings.latencyConstraint(settings) : Strings.optionHint(key));
+            }
+            if (key.equals("touch_camera")) {
+                boolean on = settings.get("touch_controls").equals("on");
+                row.dimmed(!on);
+                row.hint.setText(on ? Strings.optionHint(key) : Strings.TOUCH_NEEDS_ON);
             }
         }
         String preset = settings.preset();
@@ -1538,6 +1562,18 @@ public final class SetupActivity extends Activity implements SetupService.Listen
                 case "rumble":
                     fact(Strings.STRENGTH, value.equals("0") ? Strings.valueName(key, value) : value + " % of the game's rumble signal"
                             + (settings.number(key) > 100 ? ", capped at the motor's maximum" : ""));
+                    break;
+                case "touch_controls":
+                    fact("Controls", Strings.TOUCH_LAYOUT_FACT);
+                    fact("Controller", Strings.TOUCH_HIDES_FACT);
+                    break;
+                case "touch_camera":
+                    fact("Camera", value.equals("drag") ? "Drag anywhere on the right half" : "Floating stick on the right half");
+                    if (!settings.get("touch_controls").equals("on")) constraint = Strings.TOUCH_NEEDS_ON;
+                    break;
+                case "touch_sensitivity":
+                    fact("Speed", Strings.touchSensitivityName(settings.number(key)) + " of the neutral camera speed");
+                    if (!settings.get("touch_controls").equals("on")) constraint = Strings.TOUCH_NEEDS_ON;
                     break;
                 case "audio_latency":
                     fact(Strings.SOUND_BUFFER, value.equals("low") ? "10 ms" : value.equals("safe") ? "40 ms" : "20 ms");

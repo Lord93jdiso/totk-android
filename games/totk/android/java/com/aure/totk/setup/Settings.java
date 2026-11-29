@@ -52,6 +52,9 @@ final class Settings {
         new Option("audio_latency", CONTROLS, "balanced", "low", "balanced", "safe"),
         new Option("rumble", CONTROLS, "100", "0", "25", "50", "75", "100", "150", "200", "300", "400"),
         new Option("motion", CONTROLS, "on", "on", "off"),
+        new Option("touch_controls", CONTROLS, "off", "off", "on"),
+        new Option("touch_camera", CONTROLS, "stick", "stick", "drag"),
+        new Option("touch_sensitivity", CONTROLS, "50"),
         new Option("game_language", CONTROLS, "auto", LANGUAGES),
     };
 
@@ -266,6 +269,13 @@ final class Settings {
         line(out, "TOTK_OVERLAY_POS=" + get("overlay_pos"));
         line(out, "TOTK_COMPANION=" + (get("second_screen").equals("on") ? "1" : "0"));
         line(out, "TOTK_FACE_BUTTONS=" + (get("buttons").equals("xbox") ? "position" : "label"));
+        // The touch layer is a Java overlay in the game process; it reads these three keys itself. Off writes nothing,
+        // so an absent settings.env still means exactly the shipping behaviour.
+        if (get("touch_controls").equals("on")) {
+            line(out, "TOTK_TOUCH=1");
+            line(out, "TOTK_TOUCH_CAMERA=" + get("touch_camera"));
+            line(out, "TOTK_TOUCH_SENS=" + get("touch_sensitivity"));
+        }
         line(out, "TOTK_AUDIO_PREFILL_MS=" + (get("audio_latency").equals("low") ? "10" : get("audio_latency").equals("safe") ? "40" : "20"));
         // Rumble strength 0 gives the game no vibration devices; otherwise the game's rumble times the strength.
         int rumble = number("rumble");

@@ -146,6 +146,9 @@ final class Strings {
             case "game_language": return "Game language";
             case "rumble": return "Rumble";
             case "motion": return "Motion controls";
+            case "touch_controls": return "Touch controls";
+            case "touch_camera": return "Camera control";
+            case "touch_sensitivity": return "Camera sensitivity";
             default: return key;
         }
     }
@@ -170,6 +173,9 @@ final class Strings {
             case "game_language": return "Text and voices in the game";
             case "rumble": return "Off · 25–400 % of the game's signal";
             case "motion": return "Aiming by tilting the device or controller";
+            case "touch_controls": return "On-screen sticks and buttons · hides for a connected controller";
+            case "touch_camera": return "Right stick · Drag anywhere on the right half";
+            case "touch_sensitivity": return "0.25× at 0 · 1× at 50 · 4× at 100";
             default: return "";
         }
     }
@@ -218,6 +224,16 @@ final class Strings {
                     + "up to the motor's maximum; it cannot exceed the hardware's strength.";
             case "motion": return "The game's motion controls (aiming the bow, some puzzles) from the controller's gyroscope when it "
                     + "has one, otherwise from this device's. The game's own options can still turn motion aiming off.";
+            case "touch_controls": return "Draws a controller over the game: both sticks, A/B/X/Y, L/ZL/R/ZR, the d-pad and −/+. "
+                    + "The sticks float where your thumb lands, so the controls do not have to be reached exactly. While a "
+                    + "physical controller is connected the layer hides; touching the screen shows it again, and it hides three "
+                    + "seconds after the last finger lifts. Turn this off to keep the whole screen free for a controller.";
+            case "touch_camera": return "How the right hand turns the camera. Right stick: a second floating stick on the right half, "
+                    + "held like the left one. Drag: swipe anywhere on the right half and the camera turns with the finger's "
+                    + "speed, stopping when the finger stops — the usual phone-shooter control.";
+            case "touch_sensitivity": return "How far the camera turns for the same movement, for both camera modes. 50 is the "
+                    + "neutral speed; below it the camera is slower and finer, above it faster. At 100 a short flick or a "
+                    + "quarter of the stick's travel already turns at full speed.";
             default: return "";
         }
     }
@@ -234,11 +250,21 @@ final class Strings {
                 switch (value) { case "tl": return "Top left"; case "tr": return "Top right"; case "bl": return "Bottom left"; default: return "Bottom right"; }
             case "buttons": return value.equals("xbox") ? "Xbox" : "Nintendo";
             case "game_language": return languageName(value);
+            case "touch_controls": return value.equals("on") ? "On" : "Off";
+            case "touch_camera": return value.equals("drag") ? "Drag on screen" : "Right stick";
             case "rumble": return value.equals("0") ? "Off" : value + " %" + (Integer.parseInt(value) > 100 ? " (amplified)" : "");
             default: return value.isEmpty() ? value : Character.toUpperCase(value.charAt(0)) + value.substring(1);
         }
     }
     static String upscalerName(String value) { return value.equals("fsr") ? "FSR 1" : value.equals("sgsr") ? "Snapdragon GSR" : "Off"; }
+    /** The camera-speed multiplier behind a 0..100 slider value: 0 -> 0.25x, 50 -> 1x, 100 -> 4x. */
+    static String touchSensitivityName(int value) {
+        float scale = value <= 50 ? 0.25f + value / 50f * 0.75f : (float) Math.pow(4, (value - 50) / 50.0);
+        return String.format(Locale.US, scale < 1 ? "×%.2f" : "×%.1f", scale);
+    }
+    static final String TOUCH_NEEDS_ON = "Turn Touch controls on first";
+    static final String TOUCH_LAYOUT_FACT = "Sticks · A/B/X/Y · L/ZL/R/ZR · d-pad · −/+";
+    static final String TOUCH_HIDES_FACT = "Hides while a controller is connected";
     static String languageName(String code) {
         switch (code) {
             case "auto": return "Device language";
@@ -265,7 +291,9 @@ final class Strings {
         return presetName(s.preset()) + " · " + rate + " · " + res + up;
     }
     static String controlsSummary(Settings s) {
-        return valueName("buttons", s.get("buttons")) + " layout · " + languageName(s.get("game_language")) + " · audio " + s.get("audio_latency");
+        String touch = s.get("touch_controls").equals("on") ? " · touch " + valueName("touch_camera", s.get("touch_camera")).toLowerCase(Locale.ROOT) : "";
+        return valueName("buttons", s.get("buttons")) + " layout · " + languageName(s.get("game_language")) + " · audio "
+                + s.get("audio_latency") + touch;
     }
     static String addedLatency(String key, String value) {
         if (key.equals("frame_gen")) return value.equals("on") ? "≈ 33 ms" : "none";

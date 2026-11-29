@@ -23,6 +23,8 @@ import java.nio.charset.StandardCharsets;
  * SetupActivity (process ":setup") starts it once install.json is playable; the game process never loads the setup library. */
 public final class TotkActivity extends NativeActivity {
     private PresentationController companion;
+    /** TOTKDroid-style on-screen controller; null only before onCreate or after onDestroy. */
+    private TouchControls touch;
     private BootProgress bootProgress;
     /** Copies the saves to the player's save folder after each in-game save (null when no folder is set). */
     private SaveMirror.Watcher saves;
@@ -62,6 +64,13 @@ public final class TotkActivity extends NativeActivity {
     private static native void nativeGameInputFocus(boolean top);
     private static native void nativeGameDisplayPaused(boolean paused);
     private static native boolean nativeGameDisplayPauseEnabled();
+    /** The on-screen pad (runtime/frontend_android.c): Switch button bits and the four stick axes. */
+    private static native void nativeTouchPadSet(int buttons, int lx, int ly, int rx, int ry);
+    private static native void nativeTouchPadClear();
+    private final TouchControls.Sink touchSink = new TouchControls.Sink() {
+        @Override public void set(int buttons, int lx, int ly, int rx, int ry) { nativeTouchPadSet(buttons, lx, ly, rx, ry); }
+        @Override public void clear() { nativeTouchPadClear(); }
+    };
     /** UI-thread policy log: awake=0, pause-applied=1, external skip=2, opt-out=3, unknown-retained=4. */
     static native void nativeGameDisplayDecision(int owner, int external, int decision);
     private static native String nativeBootProgress(long[] counts);
@@ -187,6 +196,10 @@ public final class TotkActivity extends NativeActivity {
         // Query only after super, before constructing a controller or display listener.
         // The companion art is generated on the device by the optional setup stage; without it the companion stays off.
         if (CompanionNative.isEnabled() && AssetStore.available(this)) companion = new PresentationController(this, new CompanionNative());
+        // The menu's settings.env is already on disk (the launcher writes it before starting the game). JNI is
+        // registered by super.onCreate's library load, so the pad's first clear is safe here.
+        touch = new TouchControls(this, touchSink);
+        touch.configure();
         bootProgress = new BootProgress(this, TotkActivity::nativeBootProgress, () -> {
             bootReady = true;
             // Startup popup first, then an already pending update, then the previous-session notice.
@@ -266,6 +279,8 @@ public final class TotkActivity extends NativeActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        // The menu process may have rewritten settings.env while this task was in the background.
+        if (touch != null) { touch.configure(); touch.resume(); }
         if (displaySleep != null) displaySleep.refresh();
         if (!displayPaused) {
             pauseSavesFlushed = false;
@@ -296,6 +311,8 @@ public final class TotkActivity extends NativeActivity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        // The panel window is a child of the game window: it must go away when a menu/dialog takes focus.
+        if (touch != null) touch.focus(focused);
         // Quickstep can leave the live recents tile RESUMED. On one display,
         // focus loss must pause too, and focus return need not call onResume.
         // Never apply that policy to multi-resume on a second display.
@@ -310,6 +327,7 @@ public final class TotkActivity extends NativeActivity {
     }
     @Override protected void onPause() {
         resumed = false;
+        if (touch != null) touch.pause();   // release every held button/stick before the game is paused
         bootProgress.pause();
         applyFrameRateHint();
         exitNotice.pause();
@@ -324,6 +342,7 @@ public final class TotkActivity extends NativeActivity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if (touch != null) { touch.destroy(); touch = null; }
         if (displaySleep != null) { displaySleep.close(); displaySleep = null; }
         exitNotice.pause();
         bootProgress.pause();

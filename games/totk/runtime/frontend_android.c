@@ -1319,6 +1319,8 @@ static const char *const settings_keys[] = {
     "TOTK_FPS60", "TOTK_GPU_TIME", "TOTK_FRAMEGEN", "TOTK_RENDER_RES", "TOTK_ACQUIRE_SLACK", "TOTK_POST_SCALE", "TOTK_POST_SHARPNESS",
     "TOTK_POST_SGSR_SHARPNESS", "TOTK_FXAA", "TOTK_POST_AA", "TOTK_SHADOW_RES", "TOTK_OPERATION_MODE", "TOTK_NATIVE_UI",
     "TOTK_OVERLAY", "TOTK_OVERLAY_POS", "TOTK_COMPANION", "TOTK_FACE_BUTTONS", "TOTK_AUDIO_PREFILL_MS", "TOTK_LOCALE",
+    /* on-screen controls: the Java panel reads them too; native only has to accept them in settings.env */
+    "TOTK_TOUCH", "TOTK_TOUCH_CAMERA", "TOTK_TOUCH_SENS",
     "TOTK_LANG", "TOTK_RUMBLE", "TOTK_RUMBLE_GAIN", "TOTK_GYRO", "TOTK_AUTOLOAD",
     "TOTK_VK_SPLIT_PASS_DRAWS", "TOTK_ADPF_GPU",
     "TOTK_FPS60_HYSTERESIS",
@@ -1826,6 +1828,10 @@ enum { SW_A = 0, SW_B, SW_X, SW_Y, SW_LS, SW_RS, SW_L, SW_R, SW_ZL, SW_ZR, SW_PL
 static pthread_mutex_t g_pad_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_keys, g_hat, g_trig, g_edges;   /* buttons from key events, from the hat axes, from trigger axes; presses since the last read */
 static int32_t g_axes[4];
+/* The Java on-screen pad (TotkActivity.nativeTouchPadSet), under g_pad_mu. Its edges latch short taps; buttons are OR-ed
+   and the stronger stick axis wins, the same merge as runtime/gamepad.m's iOS touch state. */
+static RuntimeGamepadState g_touch;
+static uint64_t g_touch_edges;
 static int g_pad_seen;
 static overlay_chord g_chord;   /* Minus + R live overlay shortcut (overlay_chord.h); under g_pad_mu */
 static uint64_t mono_ns(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec; }
@@ -1910,6 +1916,21 @@ static int32_t stick(float v) {   /* gamepad.m stick_axis: 12 % dead zone, resca
     int32_t r = (int32_t)((m - dz) / (1 - dz) * 32767.0f);
     return v < 0 ? -r : r;
 }
+/* On-screen controls: TotkActivity's UI thread calls nativeTouchPadSet on every touch. Latches a button's 0->1 here so
+ * a tap shorter than a game frame still reaches the game; the Java side owns the layout, the drag camera and auto-hide. */
+void runtime_touch_pad_set(const RuntimeGamepadState *state) {
+    pthread_mutex_lock(&g_pad_mu);
+    g_touch_edges |= state->buttons & ~g_touch.buttons;
+    g_touch = *state;
+    pthread_mutex_unlock(&g_pad_mu);
+}
+void runtime_touch_pad_clear(void) {
+    pthread_mutex_lock(&g_pad_mu);
+    memset(&g_touch, 0, sizeof g_touch);
+    g_touch_edges = 0;
+    pthread_mutex_unlock(&g_pad_mu);
+}
+static int32_t pad_stronger_axis(int32_t a, int32_t b) { return abs(b) > abs(a) ? b : a; }
 /* TOTK_INPUT_LOG (runtime/input.c's input diagnostics) also traces each Minus/R decision of the overlay shortcut. */
 static int chord_log(void) { static int on = -1; if (on < 0) on = getenv("TOTK_INPUT_LOG") != NULL; return on; }
 static void chord_trace(unsigned button, unsigned action, unsigned r, unsigned state) {
@@ -1978,6 +1999,7 @@ void runtime_gamepad_start(void) {}
 void runtime_gamepad_clear(void) {
     pthread_mutex_lock(&g_pad_mu);
     g_keys = g_hat = g_trig = g_edges = 0; memset(g_axes, 0, sizeof g_axes); memset(&g_chord, 0, sizeof g_chord);
+    memset(&g_touch, 0, sizeof g_touch); g_touch_edges = 0;
     pthread_mutex_unlock(&g_pad_mu);
 }
 void runtime_gamepad_read(RuntimeGamepadState *out) {
@@ -1986,9 +2008,11 @@ void runtime_gamepad_read(RuntimeGamepadState *out) {
     chord_minus_locked(timed);
     if (timed && chord_log())   /* rare (once per lone Minus); the diagnostic accepts printing under the pad lock */
         fprintf(stderr, "[chord] pad read: %s\n", timed & OVERLAY_CHORD_MINUS_DOWN ? "deliver late: 150 ms passed without R" : "tap replay ends (minus released)");
-    out->buttons = g_keys | g_hat | g_trig | g_edges; g_edges = 0;   /* a press shorter than one read still reaches the game */
-    out->lx = g_axes[0]; out->ly = g_axes[1]; out->rx = g_axes[2]; out->ry = g_axes[3];
-    out->connected = g_pad_seen;
+    out->buttons = g_keys | g_hat | g_trig | g_edges | g_touch.buttons | g_touch_edges;
+    g_edges = g_touch_edges = 0;   /* a press shorter than one read still reaches the game */
+    out->lx = pad_stronger_axis(g_axes[0], g_touch.lx); out->ly = pad_stronger_axis(g_axes[1], g_touch.ly);
+    out->rx = pad_stronger_axis(g_axes[2], g_touch.rx); out->ry = pad_stronger_axis(g_axes[3], g_touch.ry);
+    out->connected = g_pad_seen || g_touch.connected;
     pthread_mutex_unlock(&g_pad_mu);
 }
 int runtime_front_request_close(void) {

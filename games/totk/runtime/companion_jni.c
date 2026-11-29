@@ -36,6 +36,18 @@ static void JNICALL native_present_transform_hint(JNIEnv *env, jclass cls, jlong
     (void)env; (void)cls;
     runtime_android_present_transform_hint((uint64_t)epoch,hint);
 }
+/* The on-screen pad's state, from TotkActivity's UI thread. runtime_touch_pad_set is implemented by this platform's
+   frontend (frontend_android.c), which merges it with the gamepad in runtime_gamepad_read. */
+static void JNICALL native_touch_pad_set(JNIEnv *env, jclass cls, jint buttons, jint lx, jint ly, jint rx, jint ry) {
+    (void)env; (void)cls;
+    RuntimeGamepadState state = {.buttons = (uint64_t)(uint32_t)buttons, .lx = lx, .ly = ly, .rx = rx, .ry = ry,
+                                 .connected = 1};
+    runtime_touch_pad_set(&state);
+}
+static void JNICALL native_touch_pad_clear(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    runtime_touch_pad_clear();
+}
 void runtime_android_text_done(JNIEnv *env, jclass cls, jlong serial, jbyteArray utf8);   /* frontend_android.c: swkbd */
 jstring runtime_android_boot_progress(JNIEnv *env, jclass cls, jlongArray counts);
 void runtime_android_game_focus(JNIEnv *env, jclass cls, jboolean focused, jboolean single_display);
@@ -228,6 +240,8 @@ __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *vm, void *reserve
     if (cls) {
         static const JNINativeMethod present_methods[] = {
             {"nativePresentTransformHint", "(JI)V", (void *)native_present_transform_hint},
+            {"nativeTouchPadSet", "(IIIII)V", (void *)native_touch_pad_set},
+            {"nativeTouchPadClear", "()V", (void *)native_touch_pad_clear},
             {"nativeTextInputDone", "(J[B)V", (void *)runtime_android_text_done},
             {"nativeBootProgress", "([J)Ljava/lang/String;", (void *)runtime_android_boot_progress},
             {"nativeGameFocus", "(ZZ)V", (void *)runtime_android_game_focus},

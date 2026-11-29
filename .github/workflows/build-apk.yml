@@ -1,0 +1,110 @@
+name: Build APK (touch controls)
+
+# Reproducible public APK build in GitHub's cloud: no game files, no keys, no prebuilt driver. The signing key is a
+# throwaway one made in the job, so this artifact installs over nothing; release builds keep their own key outside CI.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ mobile-controls ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Mesa, the NDK, the SDK and the .NET publish need room; the runner's preinstalled stacks are not used here.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
+          sudo apt-get clean
+          df -h
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+
+      - name: Android SDK 33, build tools and the pinned NDK r28c
+        run: |
+          sdkmanager --install 'platforms;android-33' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "NDK=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Host Python dependency for signing
+        run: python -m pip install 'cryptography==50.0.2'
+
+      # The Turnip recipe pins Ubuntu 26.04 tool versions. apt-get download on a 24.04 runner would fetch different
+      # ones, so fetch the exact .debs from the archive and point TURNIP_TOOL_DEBS at them.
+      - name: Pinned Mesa build tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/turnip-debs"
+          cd "$RUNNER_TEMP/turnip-debs"
+          for url in \
+            'http://archive.ubuntu.com/ubuntu/pool/main/b/bison/bison_3.8.2+dfsg-1ubuntu0.26.04.1_amd64.deb' \
+            'http://archive.ubuntu.com/ubuntu/pool/main/f/flex/flex_2.6.4-8.2build2_amd64.deb' \
+            'http://archive.ubuntu.com/ubuntu/pool/main/m/m4/m4_1.4.21-1_amd64.deb' \
+            'http://archive.ubuntu.com/ubuntu/pool/universe/g/glslang/glslang-tools_16.2.0-2_amd64.deb' \
+            'http://archive.ubuntu.com/ubuntu/pool/universe/s/spirv-tools/spirv-tools_2026.1-1_amd64.deb'; do
+            curl -fsSLO --retry 3 "$url"
+          done
+          ls -lh
+      - name: Build the pinned Turnip Vulkan driver
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export TURNIP_WORK="$RUNNER_TEMP/turnip-work"
+          export TURNIP_TOOL_DEBS="$RUNNER_TEMP/turnip-debs"
+          export TURNIP_VARIANTS=release
+          export JOBS=4
+          bash games/totk/android/turnip/build.sh
+          driver="$TURNIP_WORK/packages/release/driver.so"
+          sha=$(sha256sum "$driver" | cut -d' ' -f1)
+          echo "driver=$driver" >> "$GITHUB_ENV"
+          echo "Turnip sha256: $sha"
+          test "$sha" = '9b87afeb3d8d30c6a0ad5aab3e0703bc1500e0321e9f17a922106fa556389ec6'
+      - name: Ephemeral signing key
+        run: |
+          openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj /CN=totk-native-ci \
+            -keyout "$RUNNER_TEMP/key.pem" -out "$RUNNER_TEMP/cert.pem"
+          cat "$RUNNER_TEMP/key.pem" "$RUNNER_TEMP/cert.pem" > "$RUNNER_TEMP/signing.pem"
+      - name: Build and audit the release APK
+        run: |
+          set -euo pipefail
+          python3 games/totk/android/build_release.py \
+            --ndk "$ANDROID_NDK_HOME" --turnip "$driver" --key "$RUNNER_TEMP/signing.pem" \
+            --work "$RUNNER_TEMP/build" -o "$RUNNER_TEMP/totk-native.apk" \
+            --version-name 1.2.0
+          sha256sum "$RUNNER_TEMP/totk-native.apk" | tee "$RUNNER_TEMP/totk-native.apk.sha256"
+          {
+            echo "## Built APK"
+            echo "Version 1.2.0 (touch controls), signed with a throwaway CI key."
+            echo '```'
+            cat "$RUNNER_TEMP/totk-native.apk.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: totk-native-touch-1.2.0
+          path: |
+            ${{ runner.temp }}/totk-native.apk
+            ${{ runner.temp }}/totk-native.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

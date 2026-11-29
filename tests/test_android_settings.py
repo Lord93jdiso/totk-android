@@ -21,7 +21,8 @@ ALLOWED = {'TOTK_FPS60', 'TOTK_GPU_TIME', 'TOTK_FRAMEGEN', 'TOTK_REALTIME', 'TOT
            'TOTK_NATIVE_UI', 'TOTK_OVERLAY', 'TOTK_OVERLAY_POS', 'TOTK_COMPANION', 'TOTK_FACE_BUTTONS',
            'TOTK_AUDIO_PREFILL_MS', 'TOTK_LOCALE', 'TOTK_LANG', 'TOTK_DATA_DIR', 'TOTK_RUMBLE', 'TOTK_RUMBLE_GAIN', 'TOTK_GYRO',
            'TOTK_AUTOLOAD', 'TOTK_VK_SPLIT_PASS_DRAWS', 'TOTK_ADPF_GPU', 'TOTK_FPS60_HYSTERESIS',
-           'TOTK_UNCAPPED', 'TOTK_UNCAPPED_HZ', 'TOTK_UNCAPPED_INTERVAL', 'TOTK_FRAME_RATE_HINT', 'TOTK_FRAME_RATE_HINT_HZ'}
+           'TOTK_UNCAPPED', 'TOTK_UNCAPPED_HZ', 'TOTK_UNCAPPED_INTERVAL', 'TOTK_FRAME_RATE_HINT', 'TOTK_FRAME_RATE_HINT_HZ',
+           'TOTK_TOUCH', 'TOTK_TOUCH_CAMERA', 'TOTK_TOUCH_SENS'}
 FRONTEND = TOTK / 'runtime/frontend_android.c'
 FRAMEGEN = ['TOTK_FPS60=0', 'TOTK_FRAMEGEN=locked', 'TOTK_REALTIME=1', 'TOTK_FRAME_LAG=0', 'TOTK_FPS_AUTO=0', 'DM_PRESENT_HZ=60',
             'DM_PRESENT_INTERVAL=game', 'TOTK_PRESENT_SLOTS=1', 'TOTK_VK_PRESENT=ahb', 'TOTK_ACQUIRE_SLACK=0',
@@ -94,6 +95,30 @@ class SettingsTests(unittest.TestCase):
             'TOTK_FPS60=0', 'TOTK_ACQUIRE_SLACK=1', 'TOTK_POST_SCALE=off', 'TOTK_OPERATION_MODE=handheld', 'TOTK_NATIVE_UI=0',
             'TOTK_OVERLAY=off', 'TOTK_OVERLAY_POS=tr', 'TOTK_COMPANION=1', 'TOTK_FACE_BUTTONS=label', 'TOTK_AUDIO_PREFILL_MS=20',
             'TOTK_RUMBLE=1', 'TOTK_RUMBLE_GAIN=1.0', 'TOTK_GYRO=1', 'TOTK_LOCALE=en-GB'])
+
+    def test_touch_controls_are_absent_until_enabled(self):
+        defaults = self.env()
+        self.assertFalse(any(line.startswith('TOTK_TOUCH') for line in defaults))
+        off = self.env(touch_camera='drag', touch_sensitivity='80')
+        self.assertEqual(off, defaults)   # the other two options do nothing on their own
+        on = self.env(touch_controls='on')
+        self.assertIn('TOTK_TOUCH=1', on)
+        self.assertIn('TOTK_TOUCH_CAMERA=stick', on)
+        self.assertIn('TOTK_TOUCH_SENS=50', on)
+        drag = self.env(touch_controls='on', touch_camera='drag', touch_sensitivity='80')
+        self.assertIn('TOTK_TOUCH_CAMERA=drag', drag)
+        self.assertIn('TOTK_TOUCH_SENS=80', drag)
+        # Hidden defaults are written explicitly when the layer is on; invalid stored values fall back.
+        self.assertEqual(len([line for line in drag if line.startswith('TOTK_TOUCH')]), 3)
+        self.assertEqual(self.env(touch_controls='on', touch_camera='bad', touch_sensitivity='101'), on)
+        self.assertEqual(self.values(self.run_probe('stored touch_controls=bad touch_camera=bad touch_sensitivity=999')[0]),
+                         {**self.values(self.run_probe('stored')[0]), 'touch_controls': 'off', 'touch_camera': 'stick',
+                          'touch_sensitivity': '50'})
+        # The tab's Y reset puts all three back, and presets never touch them.
+        reset = self.values(self.run_probe('defaults controls QCS8550 touch_controls=on touch_camera=drag touch_sensitivity=80')[0])
+        self.assertEqual((reset['touch_controls'], reset['touch_camera'], reset['touch_sensitivity']), ('off', 'stick', '50'))
+        for preset in ('light', 'balanced', 'smooth', '60fps'):
+            self.assertEqual(self.values(self.run_probe(f'apply {preset} touch_controls=on touch_camera=drag touch_sensitivity=80')[0])['touch_controls'], 'on')
 
     def test_every_option_maps_as_the_contract_says(self):
         env = self.env('-', frame_rate='60', render_res='960x540', latency='smoothest', upscaler='fsr', sharpness_fsr='35',

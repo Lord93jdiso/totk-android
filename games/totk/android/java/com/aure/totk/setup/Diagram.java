@@ -18,7 +18,7 @@ import android.view.View;
  * the overlay's corner on a handheld, and so on). Drawn in design pixels; no game art. */
 final class Diagram extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final RectF box = new RectF();
+    private final RectF box = new RectF(), box2 = new RectF();
     private String key = "";
     private Settings settings;
     private boolean secondScreen;
@@ -32,6 +32,8 @@ final class Diagram extends View {
             case "frame_rate": case "frame_gen": return 150;
             case "latency": case "audio_latency": case "aa": return 200;
             case "game_language": return 170;
+            case "touch_controls": case "touch_camera": return 180;
+            case "touch_sensitivity": return 150;
             case "gpu_feed": case "rumble": case "motion": return 0;   // text and facts only
             default: return 300;
         }
@@ -69,6 +71,7 @@ final class Diagram extends View {
             case "buttons": buttons(c, w, h); break;
             case "audio_latency": audio(c, w, h); break;
             case "game_language": language(c, w, h); break;
+            case "touch_controls": case "touch_camera": case "touch_sensitivity": touch(c, w, h, key); break;
             default: break;
         }
     }
@@ -451,6 +454,71 @@ final class Diagram extends View {
         }
         label(c, xbox ? Strings.DIAG_ACTS_AS_A_POS : Strings.DIAG_ACTS_AS_A_LABEL, at[2][0] + r + s(16), at[2][1] + s(7), 18, Theme.SEL, Paint.Align.LEFT);
         paint.setTextAlign(Paint.Align.LEFT);
+    }
+    /** Touch controls: the classic on-screen pad, the right half as the camera's area, and the chosen speed. */
+    private void touch(Canvas c, float w, float h, String key) {
+        float u = h / 100f;
+        box.set(u * 2, u * 2, w - u * 2, h - u * 2);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(0xff0d1412); c.drawRoundRect(box, u * 4, u * 4, paint);
+        frameBorder(c, box, u * 4, 0xff34433b, Math.max(1, u * .5f), false);
+        float r = u * 9, lx = box.left + u * 13, rx = box.right - u * 13, sy = box.bottom - u * 12;
+        boolean drag = key.equals("touch_camera") && value("touch_camera").equals("drag");
+        if (drag) {
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0x14d4ea74);
+            c.drawRect(box.centerX(), box.top, box.right, box.bottom, paint);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(u * .8f); paint.setColor(Theme.SEL);
+            Path swipe = new Path();
+            swipe.moveTo(box.centerX() + u * 5, box.bottom - u * 22);
+            swipe.quadTo(box.right - u * 12, box.top + u * 30, box.right - u * 18, box.top + u * 10);
+            c.drawPath(swipe, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Theme.SEL);
+            c.drawCircle(box.right - u * 18, box.top + u * 10, u * 1.6f, paint);
+            label(c, "drag", box.centerX() + (box.right - box.centerX()) / 2, box.top + u * 12, 15, Theme.SEL, Paint.Align.CENTER);
+        }
+        // the sticks: rings at rest, a knob where the thumb is
+        for (int i = 0; i < 2; i++) {
+            float cx = i == 0 ? lx : rx;
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(1, u * .7f));
+            paint.setColor(Theme.alpha(Theme.TEXT, .35f)); c.drawCircle(cx, sy, r, paint);
+            float kx = cx, ky = sy;
+            if (i == 1 && !drag && !key.equals("touch_sensitivity")) { kx -= r * .28f; ky -= r * .28f; }
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Theme.alpha(Theme.TEXT, .18f));
+            c.drawCircle(kx, ky, r * .42f, paint);
+            paint.setStyle(Paint.Style.STROKE); paint.setColor(Theme.alpha(Theme.TEXT, .4f)); c.drawCircle(kx, ky, r * .42f, paint);
+        }
+        // d-pad and face buttons
+        float[][] dpad = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        for (float[] d : dpad) {
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0x33ffffff);
+            c.drawCircle(lx + d[0] * u * 5.2f, box.top + u * 22 + d[1] * u * 5.2f, u * 3.1f, paint);
+        }
+        String[] face = {"X", "Y", "A", "B"};
+        float[][] faceAt = {{0, -1}, {-1, 0}, {1, 0}, {0, 1}};
+        for (int i = 0; i < 4; i++) {
+            float cx = rx + faceAt[i][0] * u * 5.2f, cy = box.top + u * 22 + faceAt[i][1] * u * 5.2f;
+            boolean lit = i == 2;
+            paint.setStyle(Paint.Style.FILL); paint.setColor(lit ? 0x66d4ea74 : 0x33ffffff);
+            c.drawCircle(cx, cy, u * 3.1f, paint);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(1, u * .5f)); paint.setColor(lit ? Theme.SEL : Theme.alpha(Theme.TEXT, .4f));
+            c.drawCircle(cx, cy, u * 3.1f, paint);
+            label(c, face[i], cx, cy + u * 1.8f, 11, lit ? Theme.SEL : Theme.TEXT2, Paint.Align.CENTER);
+        }
+        // shoulders and − / +
+        for (int i = 0; i < 2; i++) {
+            float x0 = i == 0 ? box.left + u * 2 : box.right - u * 10;
+            box2.set(x0, box.top + u * 3, x0 + u * 8, box.top + u * 7);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0x33ffffff); c.drawRoundRect(box2, u * 1.5f, u * 1.5f, paint);
+        }
+        for (int i = -1; i <= 1; i += 2) {
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0x33ffffff);
+            c.drawCircle(box.centerX() + i * u * 4, box.bottom - u * 4, u * 2.2f, paint);
+        }
+        if (key.equals("touch_sensitivity")) {
+            label(c, Strings.touchSensitivityName(settings.number("touch_sensitivity")), box.centerX(), box.top + u * 12, 17, Theme.SEL, Paint.Align.CENTER);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(1, u * .6f)); paint.setColor(Theme.alpha(Theme.SEL, .7f));
+            c.drawArc(box.right - u * 26, box.bottom - u * 30, box.right - u * 4, box.bottom - u * 8, 200, 110, false, paint);
+        }
     }
     /** Audio latency: 5 ms blocks queued before the sound starts. */
     private void audio(Canvas c, float w, float h) {

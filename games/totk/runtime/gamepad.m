@@ -183,6 +183,12 @@ void runtime_touch_pad_set(const RuntimeGamepadState *s) {
     touchState = *s;
     pthread_mutex_unlock(&gamepadLock);
 }
+void runtime_touch_pad_clear(void) {
+    pthread_mutex_lock(&gamepadLock);
+    touchState = (RuntimeGamepadState){0};
+    pressedEdges = 0;
+    pthread_mutex_unlock(&gamepadLock);
+}
 
 void runtime_gamepad_read(RuntimeGamepadState *out) {
     pthread_mutex_lock(&gamepadLock);
