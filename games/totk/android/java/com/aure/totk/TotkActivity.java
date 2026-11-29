@@ -198,7 +198,7 @@ public final class TotkActivity extends NativeActivity {
         if (CompanionNative.isEnabled() && AssetStore.available(this)) companion = new PresentationController(this, new CompanionNative());
         // The menu's settings.env is already on disk (the launcher writes it before starting the game). JNI is
         // registered by super.onCreate's library load, so the pad's first clear is safe here.
-        touch = new TouchControls(this, touchSink);
+        touch = new TouchControls(this, touchSink, () -> SetupActivity.openInGameMenu(this));
         touch.configure();
         bootProgress = new BootProgress(this, TotkActivity::nativeBootProgress, () -> {
             bootReady = true;

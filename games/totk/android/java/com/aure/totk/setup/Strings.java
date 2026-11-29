@@ -149,6 +149,7 @@ final class Strings {
             case "touch_controls": return "Touch controls";
             case "touch_camera": return "Camera control";
             case "touch_sensitivity": return "Camera sensitivity";
+            case "touch_haptics": return "Button vibration";
             default: return key;
         }
     }
@@ -175,7 +176,8 @@ final class Strings {
             case "motion": return "Aiming by tilting the device or controller";
             case "touch_controls": return "On-screen sticks and buttons · hides for a connected controller";
             case "touch_camera": return "Right stick · Drag anywhere on the right half";
-            case "touch_sensitivity": return "0.25× at 0 · 1× at 50 · 4× at 100";
+            case "touch_sensitivity": return "0.5× at 0 · 2× at 50 · 10× at 100";
+            case "touch_haptics": return "Off · Light · Normal · Strong";
             default: return "";
         }
     }
@@ -232,8 +234,11 @@ final class Strings {
                     + "held like the left one. Drag: swipe anywhere on the right half and the camera turns with the finger's "
                     + "speed, stopping when the finger stops — the usual phone-shooter control.";
             case "touch_sensitivity": return "How far the camera turns for the same movement, for both camera modes. 50 is the "
-                    + "neutral speed; below it the camera is slower and finer, above it faster. At 100 a short flick or a "
-                    + "quarter of the stick's travel already turns at full speed.";
+                    + "neutral speed (2×); below it the camera is slower and finer, above it faster. At 100 a short flick or "
+                    + "a tenth of the stick's travel already turns at full speed.";
+            case "touch_haptics": return "A short vibration on this device whenever a touch button goes down. Light is a "
+                    + "barely noticeable tick, Strong is the device's full strength. Off disables it; the game's own rumble "
+                    + "on a controller is a separate setting above.";
             default: return "";
         }
     }
@@ -252,19 +257,24 @@ final class Strings {
             case "game_language": return languageName(value);
             case "touch_controls": return value.equals("on") ? "On" : "Off";
             case "touch_camera": return value.equals("drag") ? "Drag on screen" : "Right stick";
+            case "touch_haptics":
+                switch (value) { case "off": return "Off"; case "normal": return "Normal"; case "strong": return "Strong"; default: return "Light"; }
             case "rumble": return value.equals("0") ? "Off" : value + " %" + (Integer.parseInt(value) > 100 ? " (amplified)" : "");
             default: return value.isEmpty() ? value : Character.toUpperCase(value.charAt(0)) + value.substring(1);
         }
     }
     static String upscalerName(String value) { return value.equals("fsr") ? "FSR 1" : value.equals("sgsr") ? "Snapdragon GSR" : "Off"; }
-    /** The camera-speed multiplier behind a 0..100 slider value: 0 -> 0.25x, 50 -> 1x, 100 -> 4x. */
+    /** The camera-speed multiplier behind a 0..100 slider value: 0 -> 0.5x, 50 -> 2x, 100 -> 10x. */
     static String touchSensitivityName(int value) {
-        float scale = value <= 50 ? 0.25f + value / 50f * 0.75f : (float) Math.pow(4, (value - 50) / 50.0);
+        float scale = value <= 50 ? 0.5f + value / 50f * 1.5f : 2f * (float) Math.pow(5, (value - 50) / 50.0);
         return String.format(Locale.US, scale < 1 ? "×%.2f" : "×%.1f", scale);
     }
     static final String TOUCH_NEEDS_ON = "Turn Touch controls on first";
     static final String TOUCH_LAYOUT_FACT = "Sticks · A/B/X/Y · L/ZL/R/ZR · d-pad · −/+";
     static final String TOUCH_HIDES_FACT = "Hides while a controller is connected";
+    static final String TOUCH_EDIT_ROW = "Edit layout", TOUCH_EDIT_HINT = "Drag controls to move, − / + to resize, then Save";
+    static final String TOUCH_EDIT_READY = "The editor opens when the game starts";
+    static final String CONTINUE = "Continue playing";
     static String languageName(String code) {
         switch (code) {
             case "auto": return "Device language";

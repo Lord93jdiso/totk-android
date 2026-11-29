@@ -55,6 +55,7 @@ final class Settings {
         new Option("touch_controls", CONTROLS, "off", "off", "on"),
         new Option("touch_camera", CONTROLS, "stick", "stick", "drag"),
         new Option("touch_sensitivity", CONTROLS, "50"),
+        new Option("touch_haptics", CONTROLS, "light", "off", "light", "normal", "strong"),
         new Option("game_language", CONTROLS, "auto", LANGUAGES),
     };
 
@@ -275,6 +276,7 @@ final class Settings {
             line(out, "TOTK_TOUCH=1");
             line(out, "TOTK_TOUCH_CAMERA=" + get("touch_camera"));
             line(out, "TOTK_TOUCH_SENS=" + get("touch_sensitivity"));
+            line(out, "TOTK_TOUCH_HAPTICS=" + get("touch_haptics"));
         }
         line(out, "TOTK_AUDIO_PREFILL_MS=" + (get("audio_latency").equals("low") ? "10" : get("audio_latency").equals("safe") ? "40" : "20"));
         // Rumble strength 0 gives the game no vibration devices; otherwise the game's rumble times the strength.

@@ -1,13 +1,17 @@
 package com.aure.totk;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.hardware.input.InputManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -19,6 +23,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,9 +32,8 @@ import java.util.Map;
  * activity's surface and input queue, so a view inside that window is never drawn and never receives touch; a
  * TYPE_APPLICATION_PANEL child of the activity's window token is. No native renderer is touched: the pad sends its
  * state through TotkActivity's JNI entry points, where frontend_android.c merges it with the physical controller.
- * The three menu options are read from <files>/settings.env, which the menu rewrites on every change. */
+ * The three menu options, an optional saved layout and the editor flag are read from private files on every resume. */
 final class TouchControls {
-    /** Where the current state goes: the game activity's native pad methods. */
     interface Sink {
         void set(int buttons, int lx, int ly, int rx, int ry);
         void clear();
@@ -37,29 +42,34 @@ final class TouchControls {
     private static final String TAG = "TotkTouch";
     private final Activity activity;
     private final Sink sink;
+    private final Runnable openMenu;
     private final WindowManager windows;
     private final InputManager inputs;
+    private final Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final InputManager.InputDeviceListener deviceListener = new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int id) { updateGamepad(); }
         @Override public void onInputDeviceRemoved(int id) { updateGamepad(); }
         @Override public void onInputDeviceChanged(int id) { updateGamepad(); }
     };
-    private boolean enabled, focused, attached, gamepad;
-    private int cameraMode = TouchPadModel.STICK, sensitivity = 50;
+    private boolean enabled, focused, attached, gamepad, editRequested;
+    private int cameraMode = TouchPadModel.STICK, sensitivity = 50, haptics = 1;
     private float sensitivityScale = 1f;
+    private TouchLayout custom = new TouchLayout();
     private PadView view;
 
-    TouchControls(Activity activity, Sink sink) {
+    TouchControls(Activity activity, Sink sink, Runnable openMenu) {
         this.activity = activity;
         this.sink = sink;
+        this.openMenu = openMenu;
         windows = activity.getWindowManager();
-        inputs = (InputManager) activity.getSystemService(android.content.Context.INPUT_SERVICE);
+        inputs = (InputManager) activity.getSystemService(Context.INPUT_SERVICE);
+        vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
         if (inputs != null) inputs.registerInputDeviceListener(deviceListener, handler);
         gamepad = gamepadConnected();
     }
 
-    /** Re-read the menu's three options. Safe on every resume: the game process stays alive while its menu runs. */
+    /** Re-read the menu's options, the saved layout and the editor flag. Safe on every resume. */
     void configure() {
         Map<String, String> values = new HashMap<>();
         try (BufferedReader reader = new BufferedReader(new FileReader(new File(activity.getFilesDir(), "settings.env")))) {
@@ -76,12 +86,21 @@ final class TouchControls {
         boolean on = "1".equals(values.get("TOTK_TOUCH"));
         int mode = "drag".equals(values.get("TOTK_TOUCH_CAMERA")) ? TouchPadModel.DRAG : TouchPadModel.STICK;
         int sens = number(values.get("TOTK_TOUCH_SENS"), 50);
-        boolean modeChanged = mode != cameraMode;
-        enabled = on; cameraMode = mode; sensitivity = sens;
+        String haptic = values.get("TOTK_TOUCH_HAPTICS");
+        int strength = haptic == null ? 1 : haptic.equals("off") ? 0 : haptic.equals("normal") ? 2 : haptic.equals("strong") ? 3 : 1;
+        enabled = on; cameraMode = mode; sensitivity = sens; haptics = strength;
         sensitivityScale = TouchPadModel.sensitivity(sens);
+        try {
+            custom = TouchLayout.parse(new String(Files.readAllBytes(new File(activity.getFilesDir(), "touch_layout.txt").toPath()),
+                    StandardCharsets.UTF_8));
+        } catch (IOException | SecurityException absent) { custom = new TouchLayout(); }
+        File flag = new File(activity.getFilesDir(), "touch_edit.txt");
+        if (flag.isFile()) {
+            editRequested = on;
+            if (!flag.delete()) Log.w(TAG, "could not consume the layout-edit flag");
+        }
         if (view != null) {
-            view.configure(mode, sensitivityScale);
-            if (modeChanged) view.release();
+            view.configure(mode, sensitivityScale, haptics, custom);
             view.invalidate();
         }
         if (!on) detach();
@@ -131,6 +150,7 @@ final class TouchControls {
         try {
             windows.addView(view, lp);
             attached = true;
+            if (editRequested) { view.enterEdit(custom); editRequested = false; }
         } catch (RuntimeException failed) {
             Log.w(TAG, "could not show the on-screen controls", failed);
             view.release();
@@ -138,13 +158,21 @@ final class TouchControls {
     }
 
     private void detach() {
-        if (view != null) view.release();
+        if (view != null) { view.exitEdit(false); view.release(); }
         if (attached) {
             attached = false;
             try { windows.removeViewImmediate(view); }
             catch (RuntimeException failed) { Log.w(TAG, "could not remove the on-screen controls", failed); }
         }
         sink.clear();   // no button or stick may stay held across focus loss
+    }
+
+    private void saveLayout(TouchLayout layout) {
+        custom = layout.copy();
+        try {
+            File file = new File(activity.getFilesDir(), "touch_layout.txt");
+            Files.write(file.toPath(), custom.serialize().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException failed) { Log.w(TAG, "could not save the touch layout", failed); }
     }
 
     private boolean gamepadConnected() {
@@ -167,10 +195,17 @@ final class TouchControls {
     private final class PadView extends View {
         private static final int INK = 0x66ffffff, FILL = 0x26ffffff, LIME = 0xffd4ea74, PRESSED = 0x88d4ea74;
         private static final int BUTTON = 0, LEFT = 1, RIGHT = 2, DRAG = 3;
+        private static final int EDIT_SAVE = 100, EDIT_DEFAULT = 101, EDIT_CANCEL = 102, EDIT_SMALLER = 103, EDIT_BIGGER = 104;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Map<Integer, Finger> fingers = new HashMap<>();
+        private int leftId = -1, rightId = -1, dragId = -1, buttons, lx, ly, rx, ry, lastButtons;
+        private float dragX, dragY, dragVx, dragVy;
+        private long lastFrameNanos;
+        private boolean concealed, framePosted, editing, draggingControl;
+        private int selected = -1;
+        private TouchLayout customLayout = new TouchLayout(), originalLayout = new TouchLayout();
         private final Runnable hide = () -> {
-            if (!fingers.isEmpty()) return;
+            if (!fingers.isEmpty() || editing) return;
             concealed = true;
             release();
             send();
@@ -178,7 +213,7 @@ final class TouchControls {
         };
         private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
             @Override public void doFrame(long nanos) {
-                if (dragId < 0) { framePosted = false; return; }
+                if (dragId < 0 || editing) { framePosted = false; return; }
                 float dt = lastFrameNanos == 0 ? 1f / 30f : (nanos - lastFrameNanos) / 1e9f;
                 lastFrameNanos = nanos;
                 float[] v = TouchPadModel.dragVelocity(dragX, dragY, dt, Math.max(1f, getHeight()), sensitivityScale);
@@ -195,20 +230,18 @@ final class TouchControls {
             int mode, bit;
             float ox, oy, x, y;
         }
-        private int leftId = -1, rightId = -1, dragId = -1, buttons, lx, ly, rx, ry;
-        private float dragX, dragY, dragVx, dragVy;
-        private long lastFrameNanos;
-        private boolean concealed, framePosted;
-
         PadView(Activity context) {
             super(context);
             setWillNotDraw(false);
         }
 
-        void configure(int mode, float scale) { cameraMode = mode; sensitivityScale = scale; }
+        void configure(int mode, float scale, int hapticStrength, TouchLayout saved) {
+            cameraMode = mode; sensitivityScale = scale; haptics = hapticStrength;
+            if (!editing) customLayout = saved.copy();
+        }
 
         void gamepad(boolean connected) {
-            if (connected && fingers.isEmpty()) {
+            if (connected && fingers.isEmpty() && !editing) {
                 concealed = true;
                 release();
                 send();
@@ -219,47 +252,180 @@ final class TouchControls {
         void release() {
             fingers.clear();
             leftId = rightId = dragId = -1;
-            buttons = lx = ly = rx = ry = 0;
+            buttons = lx = ly = rx = ry = lastButtons = 0;
             dragX = dragY = dragVx = dragVy = 0;
             lastFrameNanos = 0;
         }
 
-        private void send() { sink.set(buttons, lx, ly, rx, ry); }
+        void enterEdit(TouchLayout saved) {
+            editing = true; concealed = false;
+            originalLayout = saved.copy(); customLayout = saved.copy();
+            draggingControl = false; selected = -1;
+            leftId = rightId = dragId = -1; fingers.clear();
+            buttons = lx = ly = rx = ry = lastButtons = 0;
+            dragX = dragY = dragVx = dragVy = 0;
+            sink.clear();
+            removeCallbacks(hide);
+            invalidate();
+        }
+
+        /** save=true writes the layout; save=false restores the one that was there when editing started. */
+        void exitEdit(boolean save) {
+            if (!editing) return;
+            if (save) saveLayout(customLayout);
+            else { customLayout = originalLayout.copy(); custom = customLayout; }
+            editing = false; draggingControl = false; selected = -1;
+            fingers.clear(); buttons = lx = ly = rx = ry = lastButtons = 0;
+            leftId = rightId = dragId = -1; dragId = -1;
+            dragX = dragY = dragVx = dragVy = 0;
+            send();
+            hideLater();
+            invalidate();
+        }
+
+        private void send() { if (!editing) sink.set(buttons, lx, ly, rx, ry); }
+
+        private void buzz(int bit) {
+            if (haptics == 0 || vibrator == null || !vibrator.hasVibrator()) return;
+            int ms = haptics == 1 ? 8 : haptics == 2 ? 15 : 30;
+            int amp = haptics == 1 ? 50 : haptics == 2 ? 110 : 220;
+            if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+            else vibrator.vibrate(ms);
+        }
 
         private void hideLater() {
             removeCallbacks(hide);
-            if (gamepad && fingers.isEmpty()) postDelayed(hide, 3000);
+            if (gamepad && fingers.isEmpty() && !editing) postDelayed(hide, 3000);
+        }
+
+        private TouchPadModel.Layout padLayout() {
+            return TouchPadModel.layout(Math.max(1f, getWidth()), Math.max(1f, getHeight()), customLayout);
         }
 
         private void updateAxes() {
-            TouchPadModel.Layout layout = TouchPadModel.layout(Math.max(1f, getWidth()), Math.max(1f, getHeight()));
+            TouchPadModel.Layout layout = padLayout();
             lx = ly = rx = ry = 0;
             Finger f = fingers.get(leftId);
             if (f != null) {
-                int[] axes = TouchPadModel.stickAxes(f.x - f.ox, f.y - f.oy, layout.stickRadius, 1f);
+                int[] axes = TouchPadModel.stickAxes(f.x - f.ox, f.y - f.oy, layout.leftStickRadius, 1f);
                 lx = axes[0]; ly = axes[1];
             }
             if (cameraMode == TouchPadModel.STICK) {
                 f = fingers.get(rightId);
                 if (f != null) {
-                    int[] axes = TouchPadModel.stickAxes(f.x - f.ox, f.y - f.oy, layout.stickRadius, sensitivityScale);
+                    int[] axes = TouchPadModel.stickAxes(f.x - f.ox, f.y - f.oy, layout.rightStickRadius, sensitivityScale);
                     rx = axes[0]; ry = axes[1];
                 }
             }
         }
 
+        /** Hit the editor's bar, or -1. */
+        private int editBar(float x, float y) {
+            float u = Math.max(1f, getHeight()) / 100f, cx = getWidth() / 2;
+            if (Math.abs(y - 20 * u) <= 4.5f * u) {
+                if (Math.abs(x - (cx - 18 * u)) <= 8 * u) return EDIT_SAVE;
+                if (Math.abs(x - cx) <= 8 * u) return EDIT_DEFAULT;
+                if (Math.abs(x - (cx + 18 * u)) <= 8 * u) return EDIT_CANCEL;
+            }
+            if (Math.abs(y - 32 * u) <= 4.5f * u) {
+                if (Math.abs(x - (cx - 7 * u)) <= 5 * u) return EDIT_SMALLER;
+                if (Math.abs(x - (cx + 7 * u)) <= 5 * u) return EDIT_BIGGER;
+            }
+            return -1;
+        }
+
+        /** The control under a point in edit mode: 0..n-1 for buttons, n for the left stick, n+1 for the right one. */
+        private int editControl(float x, float y) {
+            TouchPadModel.Layout layout = padLayout();
+            for (int i = 0; i < layout.controls.length; i++)
+                if (layout.controls[i].hit(x, y)) return i;
+            if (Math.hypot(x - layout.leftX, y - layout.leftY) <= layout.leftStickRadius * 1.3f) return layout.controls.length;
+            if (Math.hypot(x - layout.rightX, y - layout.rightY) <= layout.rightStickRadius * 1.3f) return layout.controls.length + 1;
+            return -1;
+        }
+
+        private String editKey(int index, TouchPadModel.Layout layout) {
+            if (index == layout.controls.length) return TouchLayout.KEY_LEFT_STICK;
+            if (index == layout.controls.length + 1) return TouchLayout.KEY_RIGHT_STICK;
+            return layout.controls[index].label;
+        }
+
+        private void scaleSelected(float factor) {
+            if (selected < 0) return;
+            TouchPadModel.Layout layout = padLayout();
+            String key = editKey(selected, layout);
+            TouchLayout.Entry e = customLayout.get(key);
+            float x = e == null ? (key.equals(TouchLayout.KEY_LEFT_STICK) ? layout.leftX : key.equals(TouchLayout.KEY_RIGHT_STICK)
+                    ? layout.rightX : layout.controls[Math.min(selected, layout.controls.length - 1)].x) / getWidth() : e.x;
+            float y = e == null ? (key.equals(TouchLayout.KEY_LEFT_STICK) ? layout.leftY : key.equals(TouchLayout.KEY_RIGHT_STICK)
+                    ? layout.rightY : layout.controls[Math.min(selected, layout.controls.length - 1)].y) / getHeight() : e.y;
+            float scale = e == null ? 1f : e.scale;
+            customLayout.set(key, x, y, scale * factor);
+            invalidate();
+        }
+
+        private boolean handleEdit(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                int index = event.getActionIndex(), id = event.getPointerId(index);
+                float x = event.getX(index), y = event.getY(index);
+                concealed = false;
+                int bar = editBar(x, y);
+                if (bar >= 0) {
+                    switch (bar) {
+                        case EDIT_SAVE: exitEdit(true); break;
+                        case EDIT_DEFAULT: customLayout = new TouchLayout(); selected = -1; break;
+                        case EDIT_CANCEL: exitEdit(false); break;
+                        case EDIT_SMALLER: scaleSelected(0.9f); break;
+                        case EDIT_BIGGER: scaleSelected(1.1f); break;
+                    }
+                    return true;
+                }
+                selected = editControl(x, y);
+                draggingControl = selected >= 0;
+                fingers.put(id, new Finger());
+                invalidate();
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE && draggingControl && selected >= 0) {
+                int id = event.getPointerId(0);
+                if (!fingers.containsKey(id)) return true;
+                TouchPadModel.Layout layout = padLayout();
+                String key = editKey(selected, layout);
+                TouchLayout.Entry old = customLayout.get(key);
+                float scale = old == null ? 1f : old.scale;
+                customLayout.set(key, event.getX(0) / Math.max(1f, getWidth()), event.getY(0) / Math.max(1f, getHeight()), scale);
+                invalidate();
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) {
+                fingers.remove(event.getPointerId(event.getActionIndex()));
+                draggingControl = false;
+                return true;
+            }
+            return true;
+        }
+
         @Override public boolean onTouchEvent(MotionEvent event) {
+            if (editing) return handleEdit(event);
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
                 int index = event.getActionIndex(), id = event.getPointerId(index);
                 removeCallbacks(hide);
                 concealed = false;
-                TouchPadModel.Layout layout = TouchPadModel.layout(Math.max(1f, getWidth()), Math.max(1f, getHeight()));
-                int hit = TouchPadModel.hit(layout, event.getX(index), event.getY(index));
+                float x = event.getX(index), y = event.getY(index);
+                float u = Math.max(1f, getHeight()) / 100f;
+                if (Math.hypot(x - getWidth() / 2, y - 6 * u) <= 4.5f * u) {
+                    openMenu.run();   // the in-game launcher button
+                    return true;
+                }
+                TouchPadModel.Layout layout = padLayout();
+                int hit = TouchPadModel.hit(layout, x, y);
                 Finger f = new Finger();
-                f.x = f.ox = event.getX(index); f.y = f.oy = event.getY(index);
+                f.x = f.ox = x; f.y = f.oy = y;
                 if (hit >= 0) {
                     f.mode = BUTTON; f.bit = hit; buttons |= 1 << hit;
+                    buzz(1 << hit);
                 } else if (hit == TouchPadModel.LEFT_STICK && leftId < 0) {
                     f.mode = LEFT; leftId = id;
                 } else if (hit == TouchPadModel.RIGHT_STICK && rightId < 0 && dragId < 0) {
@@ -271,6 +437,7 @@ final class TouchControls {
                         }
                     } else { f.mode = RIGHT; rightId = id; }
                 } else return true;
+                lastButtons = buttons;
                 fingers.put(id, f);
                 updateAxes();
                 send();
@@ -300,6 +467,7 @@ final class TouchControls {
                         else if (f.mode == DRAG) { dragId = -1; dragX = dragY = dragVx = dragVy = 0; rx = ry = 0; }
                     }
                 }
+                lastButtons = buttons;
                 if (fingers.isEmpty()) hideLater();
                 send(); invalidate();
                 return true;
@@ -311,35 +479,78 @@ final class TouchControls {
             if (concealed) return;
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            TouchPadModel.Layout layout = TouchPadModel.layout(w, h);
+            TouchPadModel.Layout layout = padLayout();
             float stroke = Math.max(1f, h * 0.0025f);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(stroke); paint.setColor(INK);
             Finger left = fingers.get(leftId), right = fingers.get(rightId);
-            if (left != null) drawStick(c, left.ox, left.oy, left.x, left.y, layout.stickRadius, stroke);
-            else drawStick(c, layout.leftX, layout.leftY, layout.leftX, layout.leftY, layout.stickRadius, stroke);
+            if (left != null) drawStick(c, left.ox, left.oy, left.x, left.y, layout.leftStickRadius, stroke);
+            else drawStick(c, layout.leftX, layout.leftY, layout.leftX, layout.leftY, layout.leftStickRadius, stroke);
             if (cameraMode == TouchPadModel.STICK) {
-                if (right != null) drawStick(c, right.ox, right.oy, right.x, right.y, layout.stickRadius, stroke);
-                else drawStick(c, layout.rightX, layout.rightY, layout.rightX, layout.rightY, layout.stickRadius, stroke);
+                if (right != null) drawStick(c, right.ox, right.oy, right.x, right.y, layout.rightStickRadius, stroke);
+                else drawStick(c, layout.rightX, layout.rightY, layout.rightX, layout.rightY, layout.rightStickRadius, stroke);
             } else {
-                // Drag mode keeps the ring as a camera marker; the knob follows neither finger (speed drives the camera).
                 paint.setStyle(Paint.Style.STROKE); paint.setColor(0x33ffffff);
-                c.drawCircle(layout.rightX, layout.rightY, layout.stickRadius, paint);
+                c.drawCircle(layout.rightX, layout.rightY, layout.rightStickRadius, paint);
                 paint.setStyle(Paint.Style.FILL); paint.setColor(0x33ffffff);
-                c.drawCircle(layout.rightX, layout.rightY, layout.stickRadius * 0.14f, paint);
+                c.drawCircle(layout.rightX, layout.rightY, layout.rightStickRadius * 0.14f, paint);
             }
-            for (TouchPadModel.Control control : layout.controls) {
+            for (int i = 0; i < layout.controls.length; i++) {
+                TouchPadModel.Control control = layout.controls[i];
                 boolean pressed = (buttons & (1 << control.bit)) != 0;
-                paint.setStyle(Paint.Style.FILL); paint.setColor(pressed ? PRESSED : FILL);
+                boolean selectedHere = editing && selected == i;
+                paint.setStyle(Paint.Style.FILL); paint.setColor(selectedHere ? PRESSED : pressed ? PRESSED : FILL);
                 if (control.rect)
                     c.drawRect(control.x - control.halfWidth, control.y - control.halfHeight,
                             control.x + control.halfWidth, control.y + control.halfHeight, paint);
                 else c.drawCircle(control.x, control.y, control.radius, paint);
-                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(stroke); paint.setColor(pressed ? LIME : INK);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(stroke);
+                paint.setColor(selectedHere ? LIME : pressed ? LIME : INK);
                 if (control.rect)
                     c.drawRect(control.x - control.halfWidth, control.y - control.halfHeight,
                             control.x + control.halfWidth, control.y + control.halfHeight, paint);
                 else c.drawCircle(control.x, control.y, control.radius, paint);
                 glyph(c, control);
+            }
+            if (editing) {
+                drawBar(c);
+            } else {
+                // The launcher button: ≡ at the top centre, above the shoulders.
+                float u = h / 100f;
+                paint.setStyle(Paint.Style.FILL); paint.setColor(FILL);
+                c.drawCircle(w / 2, 6 * u, 4.5f * u, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setColor(INK);
+                c.drawCircle(w / 2, 6 * u, 4.5f * u, paint);
+                paint.setStyle(Paint.Style.FILL); paint.setColor(0xccffffff);
+                for (int i = -1; i <= 1; i++)
+                    c.drawRect(w / 2 - 2 * u, 6 * u + i * 1.6f * u - 0.25f * u, w / 2 + 2 * u, 6 * u + i * 1.6f * u + 0.25f * u, paint);
+            }
+        }
+
+        private void drawBar(Canvas c) {
+            float u = Math.max(1f, getHeight()) / 100f, cx = getWidth() / 2;
+            String[] labels = {"Save", "Default", "Cancel", "−", "+"};
+            float[] xs = {cx - 18 * u, cx, cx + 18 * u, cx - 7 * u, cx + 7 * u};
+            float[] ys = {20 * u, 20 * u, 20 * u, 32 * u, 32 * u};
+            float[] hw = {8 * u, 8 * u, 8 * u, 5 * u, 5 * u}, hh = {4.5f * u, 4.5f * u, 4.5f * u, 4.5f * u, 4.5f * u};
+            paint.setStyle(Paint.Style.FILL); paint.setColor(0xd0101815);
+            c.drawRoundRect(cx - 32 * u, 10 * u, cx + 32 * u, 40 * u, 3 * u, 3 * u, paint);
+            for (int i = 0; i < labels.length; i++) {
+                paint.setStyle(Paint.Style.FILL); paint.setColor(i == 0 ? 0x66d4ea74 : 0x33ffffff);
+                c.drawRoundRect(xs[i] - hw[i], ys[i] - hh[i], xs[i] + hw[i], ys[i] + hh[i], 1.5f * u, 1.5f * u, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setColor(i == 0 ? LIME : INK);
+                c.drawRoundRect(xs[i] - hw[i], ys[i] - hh[i], xs[i] + hw[i], ys[i] + hh[i], 1.5f * u, 1.5f * u, paint);
+                paint.setStyle(Paint.Style.FILL); paint.setColor(0xe6ffffff);
+                paint.setTextSize(2.6f * u); paint.setTextAlign(Paint.Align.CENTER);
+                Paint.FontMetrics fm = paint.getFontMetrics();
+                c.drawText(labels[i], xs[i], ys[i] - (fm.ascent + fm.descent) / 2, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+            }
+            if (selected >= 0) {
+                TouchPadModel.Layout layout = padLayout();
+                paint.setStyle(Paint.Style.FILL); paint.setColor(0xe6ffffff);
+                paint.setTextSize(2.6f * u); paint.setTextAlign(Paint.Align.CENTER);
+                c.drawText("Selected: " + editKey(selected, layout), cx, 47 * u, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
             }
         }
 

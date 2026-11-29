@@ -82,6 +82,8 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     /** Why the game process stopped (TotkActivity.showGameError, just before it aborted): Home says so until the next start. */
     public static final String EXTRA_GAME_ERROR = "com.aure.totk.setup.GAME_ERROR";
     public static final String EXTRA_UPDATE = "com.aure.totk.setup.UPDATE";
+    /** The in-game menu button opened this menu over a live game: Back and the top button return to that game. */
+    public static final String EXTRA_CONTINUE_GAME = "com.aure.totk.setup.CONTINUE_GAME";
     static final String EXTRA_UPDATE_AUTH = "com.aure.totk.setup.UPDATE_AUTH";
     private static final String[] ALL_ROLES = {"romfs", "exefs", "base", "update", "keys"};
     private static final int REQ_PICK = 100, REQ_DRIVER = 900, REQ_NOTIFY = 901, REQ_EXPORT = 902, REQ_IMPORT_ZIP = 903, REQ_IMPORT_TREE = 904, REQ_MIRROR = 905,
@@ -156,6 +158,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     private boolean noteOk;
     /** Why the last settings.env write before starting the game failed. */
     private String envError = "";
+    private boolean overGame;
     /** seedRefused: a start was refused because the shader seed on disk is missing or empty (Home then offers Build
      * shaders). homeAfterBuild: the running shader build came from Home's Build shaders, so it returns there.
      * rebuildAgain: the single stage on the install screen replaces output that is already there. artUpdate: that stage
@@ -599,6 +602,17 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         game.startActivity(new Intent(game, SetupActivity.class).setAction(Intent.ACTION_VIEW)
                 .putExtra(EXTRA_SETTINGS, true).putExtra(EXTRA_GAME_TASK, true));
     }
+    /** The on-screen menu button: the same task-top menu, but with a Continue button and Back returning to the game. */
+    public static void openInGameMenu(android.app.Activity game) {
+        game.startActivity(new Intent(game, SetupActivity.class).setAction(Intent.ACTION_VIEW)
+                .putExtra(EXTRA_SETTINGS, true).putExtra(EXTRA_GAME_TASK, true).putExtra(EXTRA_CONTINUE_GAME, true));
+    }
+    private void continueGame() {
+        try { GameLaunch.start(this); }
+        catch (RuntimeException failed) { android.util.Log.w("TotkSetup", "Could not return to the running game", failed); }
+        finish();
+        overridePendingTransition(0, 0);
+    }
     private boolean settingsOverGame(Intent intent) {
         if (!intent.getBooleanExtra(EXTRA_SETTINGS, false) || intent.getBooleanExtra(EXTRA_GAME_TASK, false)
                 || !SettingsStore.secondaryDisplay(this)
@@ -611,6 +625,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         boolean settingsShortcut = getIntent().getBooleanExtra(EXTRA_SETTINGS, false);
+        overGame = getIntent().getBooleanExtra(EXTRA_CONTINUE_GAME, false);
         gameError = getIntent().getStringExtra(EXTRA_GAME_ERROR);
         if (reuseMenuTask(getIntent())) return;
         if (settingsOverGame(getIntent())) return;
@@ -642,6 +657,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         super.onNewIntent(intent);
         boolean hadUi = ui && !intent.getBooleanExtra(EXTRA_COLD_SETTINGS, false);
         setIntent(intent);
+        overGame |= intent.getBooleanExtra(EXTRA_CONTINUE_GAME, false);
         updateGameHold();
         if (moveSettingsToMain(intent)) return;
         if (!ui && intent.getBooleanExtra(EXTRA_SETTINGS, false)) showUi();
@@ -947,7 +963,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         if (updater != null && (screen == Screen.UPDATE_DOWNLOAD || screen == Screen.CHOICE)) { updater.cancel(); return; }
         if (screen == Screen.UPDATES) { if (!history.isEmpty()) history.pop(); screen = Screen.FILES; render(); return; }
         if (screen == Screen.INSTALL && SetupService.status.running) { moveTaskToBack(true); return; }
-        if (history.isEmpty()) { finish(); return; }
+        if (history.isEmpty()) { if (overGame) continueGame(); else finish(); return; }
         setupFinished = false;
         screen = history.pop(); note = ""; noteOk = false;
         restoreFocus = focusMemory.remove(screen);
@@ -1088,6 +1104,13 @@ public final class SetupActivity extends Activity implements SetupService.Listen
             case CHOICE: choice(); break;
         }
         gameBanner();
+        if (overGame) {
+            // Always available whatever screen the player is on: the game never exits, this menu just sits over it.
+            Widgets.Action resume = new Widgets.Action(this, Strings.CONTINUE, true, v -> continueGame());
+            resume.setTag("resume-game");
+            board.put(resume, 1860, 34, Widgets.Board.WRAP, Widgets.Board.WRAP, Widgets.Board.END, Widgets.Board.START);
+            if (primary == null) primary = resume;
+        }
         getWindow().getDecorView().setKeepScreenOn(screen == Screen.INSTALL);
         setContentView(root);
         View target = focusTag == null || focusTag == PRIMARY ? null : root.findViewWithTag(focusTag);
@@ -1352,9 +1375,12 @@ public final class SetupActivity extends Activity implements SetupService.Listen
     private void controls() {
         header("controls", Strings.CONTROLS, 0, null);
         Widgets.Panel list = panel(80, 186, 1040, 720, false, 28, 28);
-        // Eight rows share the 720 px panel: 8 * 76 + 7 * 8 = 664 = its inner height.
-        for (String key : new String[]{"buttons", "touch_controls", "touch_camera", "touch_sensitivity", "rumble", "motion",
-                "audio_latency", "game_language"}) settingRow(list, key);
+        // Ten rows share the 720 px panel: 9 * 62 + 8 * 4 + 62 = 652, inside its 664 px inner height.
+        for (String key : new String[]{"buttons", "touch_controls", "touch_camera", "touch_sensitivity", "touch_haptics",
+                "rumble", "motion", "audio_latency", "game_language"}) settingRow(list, key);
+        Widgets.Row edit = listRow(list, "edit:touch_layout", Strings.TOUCH_EDIT_ROW, Strings.TOUCH_EDIT_HINT, 62, 0);
+        edit.setOnClickListener(v -> startLayoutEdit());
+        edit.setOnFocusChangeListener((v, has) -> { if (has) showDetail("edit:touch_layout"); });
         detailPanel();
         primary = settingRows.get("buttons");
         refreshSettings();
@@ -1365,9 +1391,9 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         String labelKey = key.equals("sharpness") ? "sharpness_fsr" : key;
         // Five Performance rows share the space below the preset cards; the eight Controls rows share their panel.
         String tab = Settings.option(labelKey).tab;
-        float gap = tab.equals(Settings.PERFORMANCE) ? 6 : tab.equals(Settings.CONTROLS) ? 8 : 18;
+        float gap = tab.equals(Settings.PERFORMANCE) ? 6 : tab.equals(Settings.CONTROLS) ? 4 : 18;
         Widgets.Row row = listRow(parent, "opt:" + key, Strings.optionLabel(labelKey), Strings.optionHint(labelKey),
-                tab.equals(Settings.CONTROLS) ? 76 : 92, gap);
+                tab.equals(Settings.CONTROLS) ? 62 : 92, gap);
         row.setFocusableInTouchMode(true);   // a tap selects the row (and shows its detail); the arrows change it
         if (key.equals("sharpness") || key.equals("touch_sensitivity")) {
             Widgets.Slider slider = new Widgets.Slider(this, row, value -> {
@@ -1401,6 +1427,16 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         SettingsStore.save(this, settings);
         refreshSettings();
     }
+    /** The in-game pad checks this flag on its next resume and opens its editor; it removes the flag on Save/Cancel. */
+    private void startLayoutEdit() {
+        try {
+            java.nio.file.Files.write(new java.io.File(getFilesDir(), "touch_edit.txt").toPath(), new byte[]{1},
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+            showNote(Strings.TOUCH_EDIT_READY);
+        } catch (java.io.IOException failed) {
+            showNote("Could not open the editor: " + failed.getMessage());
+        }
+    }
     private void refreshSettings() {
         for (Map.Entry<String, Widgets.Row> e : settingRows.entrySet()) {
             String key = e.getKey();
@@ -1428,7 +1464,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
                 row.dimmed(settings.latencyLocked());
                 row.hint.setText(settings.latencyLocked() ? Strings.latencyConstraint(settings) : Strings.optionHint(key));
             }
-            if (key.equals("touch_camera")) {
+            if (key.equals("touch_camera") || key.equals("touch_haptics")) {
                 boolean on = settings.get("touch_controls").equals("on");
                 row.dimmed(!on);
                 row.hint.setText(on ? Strings.optionHint(key) : Strings.TOUCH_NEEDS_ON);
@@ -1496,6 +1532,16 @@ public final class SetupActivity extends Activity implements SetupService.Listen
         detailId = id;
         detailFacts.removeAllViews();
         String constraint = null;
+        if (id.startsWith("edit:")) {
+            detailTitle.setText(Strings.TOUCH_EDIT_ROW);
+            detailText.setText("Opens in the game with the on-screen pad. Tap a control, drag it to move it, use − / + "
+                    + "to resize it, then Save. Default puts everything back; Cancel keeps the old layout.");
+            detailDiagram.setVisibility(View.GONE);
+            fact("Saved in", "touch_layout.txt");
+            detailConstraint.setText(""); detailConstraint.setVisibility(View.GONE);
+            if (detailNote != null) detailNote.setVisibility(View.VISIBLE);
+            return;
+        }
         if (id.startsWith("preset:")) {
             String preset = id.substring(7);
             detailTitle.setText(Strings.presetName(preset));
@@ -1573,6 +1619,10 @@ public final class SetupActivity extends Activity implements SetupService.Listen
                     break;
                 case "touch_sensitivity":
                     fact("Speed", Strings.touchSensitivityName(settings.number(key)) + " of the neutral camera speed");
+                    if (!settings.get("touch_controls").equals("on")) constraint = Strings.TOUCH_NEEDS_ON;
+                    break;
+                case "touch_haptics":
+                    fact("Feedback", value.equals("off") ? "No vibration" : "A short tap when a button goes down");
                     if (!settings.get("touch_controls").equals("on")) constraint = Strings.TOUCH_NEEDS_ON;
                     break;
                 case "audio_latency":

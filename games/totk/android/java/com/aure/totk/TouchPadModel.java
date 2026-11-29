@@ -35,11 +35,13 @@ public final class TouchPadModel {
 
     public static final class Layout {
         public final float width, height, unit, stickRadius, leftX, leftY, rightX, rightY;
+        public final float leftStickRadius, rightStickRadius;
         public final Control[] controls;
         Layout(float width, float height, float unit, float stickRadius, float leftX, float leftY, float rightX,
-               float rightY, Control[] controls) {
+               float rightY, float leftStickRadius, float rightStickRadius, Control[] controls) {
             this.width = width; this.height = height; this.unit = unit; this.stickRadius = stickRadius;
-            this.leftX = leftX; this.leftY = leftY; this.rightX = rightX; this.rightY = rightY; this.controls = controls;
+            this.leftX = leftX; this.leftY = leftY; this.rightX = rightX; this.rightY = rightY;
+            this.leftStickRadius = leftStickRadius; this.rightStickRadius = rightStickRadius; this.controls = controls;
         }
     }
 
@@ -67,7 +69,12 @@ public final class TouchPadModel {
             new Control(40 * u, h - 8 * u, 4.5f * u, 0, 0, LS, "L3", false),
             new Control(w - 50 * u, h - 8 * u, 4.5f * u, 0, 0, RS, "R3", false),
         };
-        return new Layout(w, h, u, radius, 22 * u, sy, w - 64 * u, sy, c);
+        return new Layout(w, h, u, radius, 22 * u, sy, w - 64 * u, sy, radius, radius, c);
+    }
+
+    /** The classic layout with the player's saved positions and sizes applied. */
+    public static Layout layout(float w, float h, TouchLayout custom) {
+        return custom == null ? layout(w, h) : custom.apply(w, h);
     }
 
     /** The control under a point: a button bit, a stick area, or NONE. The left stick takes the whole left half, the
@@ -80,10 +87,10 @@ public final class TouchPadModel {
         return NONE;
     }
 
-    /** 0 -> 0.25x, 50 -> 1x, 100 -> 4x, smoothly. Used for both camera modes. */
+    /** 0 -> 0.5x, 50 -> 2x, 100 -> 10x, smoothly. Used for both camera modes; the old 0.25..4 range turned too slowly. */
     public static float sensitivity(int value) {
         float v = Math.max(0, Math.min(100, value)) / 50f;
-        return v <= 1 ? 0.25f + 0.75f * v : (float) Math.pow(4.0, v - 1);
+        return v <= 1 ? 0.5f + 1.5f * v : 2f * (float) Math.pow(5.0, v - 1);
     }
 
     /** A held stick's tilt: dx is right, dy is down (Android), so up is positive in the returned y axis. The magnitude

@@ -73,7 +73,8 @@ both processes without a SharedPreferences cache. They contain no URL; changing 
 | Motion controls | On / Off | `TOTK_GYRO=1` / `0` |
 | Touch controls | Off / On | nothing / `TOTK_TOUCH=1` |
 | Camera control | Right stick / Drag on screen | `TOTK_TOUCH_CAMERA=stick` / `drag` (only with touch controls on) |
-| Camera sensitivity | 0–100 | `TOTK_TOUCH_SENS=<value>` (0 → 0.25×, 50 → 1×, 100 → 4×; only with touch controls on) |
+| Camera sensitivity | 0–100 | `TOTK_TOUCH_SENS=<value>` (0 → 0.5×, 50 → 2×, 100 → 10×; only with touch controls on) |
+| Button vibration | Off / Light / Normal / Strong | `TOTK_TOUCH_HAPTICS=off` / `light` / `normal` / `strong` (only with touch controls on) |
 | Game language | Device language / a language | `TOTK_LOCALE=<device's first language tag>` / `TOTK_LANG=<code>` (`en-US`, `ja`, `de`, `fr`, `es`, `it`, `nl`, `ru`, `ko`, `zh-Hans`, `zh-Hant`, `pt-BR`) |
 
 The exact `settings.env` of each benchmarked device profile is recorded in
@@ -91,7 +92,13 @@ Rumble defaults to 100 %; presets leave it alone, and existing stored choices ar
 rumble signal is amplified up to each motor's maximum; it cannot exceed the hardware's strength. Strong signals
 already at the maximum will not get stronger. On motors without amplitude control, amplification can make more
 signals cross the on/off threshold rather than increase the motor's strength. Zero, stale signals, focus loss and
-pause still silence rumble. This does not change the vibration renewal timing.
+pause still silence rumble. This does not change the vibration renewal timing. Button vibration is a separate, short
+tick on the device whenever a touch button goes down, with its own four strengths.
+
+The ≡ button at the top centre of the pad opens the launcher **over** the running game (Settings, Saves, Game data,
+About…); its Continue button or Back returns to the game without closing the session. The "Edit layout" row opens the
+in-game editor on the next game start: drag a control or stick to move it, −/+ to resize, Save/Default/Cancel. The
+result lives in `<files>/touch_layout.txt` as `key=x,y,scale` lines with screen fractions, independently of presets.
 
 ## Useful `totk.env` switches
 

@@ -22,7 +22,7 @@ ALLOWED = {'TOTK_FPS60', 'TOTK_GPU_TIME', 'TOTK_FRAMEGEN', 'TOTK_REALTIME', 'TOT
            'TOTK_AUDIO_PREFILL_MS', 'TOTK_LOCALE', 'TOTK_LANG', 'TOTK_DATA_DIR', 'TOTK_RUMBLE', 'TOTK_RUMBLE_GAIN', 'TOTK_GYRO',
            'TOTK_AUTOLOAD', 'TOTK_VK_SPLIT_PASS_DRAWS', 'TOTK_ADPF_GPU', 'TOTK_FPS60_HYSTERESIS',
            'TOTK_UNCAPPED', 'TOTK_UNCAPPED_HZ', 'TOTK_UNCAPPED_INTERVAL', 'TOTK_FRAME_RATE_HINT', 'TOTK_FRAME_RATE_HINT_HZ',
-           'TOTK_TOUCH', 'TOTK_TOUCH_CAMERA', 'TOTK_TOUCH_SENS'}
+           'TOTK_TOUCH', 'TOTK_TOUCH_CAMERA', 'TOTK_TOUCH_SENS', 'TOTK_TOUCH_HAPTICS'}
 FRONTEND = TOTK / 'runtime/frontend_android.c'
 FRAMEGEN = ['TOTK_FPS60=0', 'TOTK_FRAMEGEN=locked', 'TOTK_REALTIME=1', 'TOTK_FRAME_LAG=0', 'TOTK_FPS_AUTO=0', 'DM_PRESENT_HZ=60',
             'DM_PRESENT_INTERVAL=game', 'TOTK_PRESENT_SLOTS=1', 'TOTK_VK_PRESENT=ahb', 'TOTK_ACQUIRE_SLACK=0',
@@ -105,11 +105,13 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('TOTK_TOUCH=1', on)
         self.assertIn('TOTK_TOUCH_CAMERA=stick', on)
         self.assertIn('TOTK_TOUCH_SENS=50', on)
-        drag = self.env(touch_controls='on', touch_camera='drag', touch_sensitivity='80')
+        self.assertIn('TOTK_TOUCH_HAPTICS=light', on)
+        drag = self.env(touch_controls='on', touch_camera='drag', touch_sensitivity='80', touch_haptics='strong')
         self.assertIn('TOTK_TOUCH_CAMERA=drag', drag)
         self.assertIn('TOTK_TOUCH_SENS=80', drag)
+        self.assertIn('TOTK_TOUCH_HAPTICS=strong', drag)
         # Hidden defaults are written explicitly when the layer is on; invalid stored values fall back.
-        self.assertEqual(len([line for line in drag if line.startswith('TOTK_TOUCH')]), 3)
+        self.assertEqual(len([line for line in drag if line.startswith('TOTK_TOUCH')]), 4)
         self.assertEqual(self.env(touch_controls='on', touch_camera='bad', touch_sensitivity='101'), on)
         self.assertEqual(self.values(self.run_probe('stored touch_controls=bad touch_camera=bad touch_sensitivity=999')[0]),
                          {**self.values(self.run_probe('stored')[0]), 'touch_controls': 'off', 'touch_camera': 'stick',

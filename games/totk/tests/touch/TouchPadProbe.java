@@ -51,6 +51,34 @@ public final class TouchPadProbe {
                 case "smooth":
                     answer = String.format(Locale.US, "%.6f", TouchPadModel.smooth(Float.parseFloat(w[1]), Float.parseFloat(w[2])));
                     break;
+                case "custom": {   // custom w h KEY=x,y,scale ...
+                    float cw = Float.parseFloat(w[1]), ch = Float.parseFloat(w[2]);
+                    TouchLayout custom = new TouchLayout();
+                    for (int i = 3; i < w.length; i++) {
+                        String[] kv = w[i].split("="), v = kv[1].split(",");
+                        custom.set(kv[0], Float.parseFloat(v[0]), Float.parseFloat(v[1]), Float.parseFloat(v[2]));
+                    }
+                    TouchPadModel.Layout l = custom.apply(cw, ch);
+                    answer = String.format(Locale.US, "left=%.3f,%.3f,%.3f right=%.3f,%.3f,%.3f",
+                            l.leftX, l.leftY, l.leftStickRadius, l.rightX, l.rightY, l.rightStickRadius);
+                    for (TouchPadModel.Control c : l.controls)
+                        if (c.label.equals("A") || c.label.equals("L"))
+                            answer += String.format(Locale.US, " %s=%.3f,%.3f,%.3f", c.label, c.x, c.y,
+                                    c.rect ? c.halfWidth : c.radius);
+                    answer += " empty=" + custom.isEmpty();
+                    break;
+                }
+                case "roundtrip": {   // roundtrip KEY=x,y,scale ...
+                    TouchLayout first = new TouchLayout();
+                    for (int i = 1; i < w.length; i++) {
+                        String[] kv = w[i].split("="), v = kv[1].split(",");
+                        first.set(kv[0], Float.parseFloat(v[0]), Float.parseFloat(v[1]), Float.parseFloat(v[2]));
+                    }
+                    String text = first.serialize();
+                    TouchLayout second = TouchLayout.parse(text);
+                    answer = second.serialize().equals(text) && TouchLayout.parse("v=1\nbad\n").isEmpty() ? "ok" : "bad " + text;
+                    break;
+                }
                 default: answer = "unknown command " + w[0];
             }
             System.out.println(answer);
