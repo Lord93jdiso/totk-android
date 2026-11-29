@@ -102,18 +102,18 @@ jobs:
           python3 games/totk/android/build_release.py \
             --ndk "$ANDROID_NDK_HOME" --turnip "$driver" --key "$RUNNER_TEMP/signing.pem" \
             --work "$RUNNER_TEMP/build" -o "$RUNNER_TEMP/totk-native.apk" \
-            --version-name 1.3.0
+            --version-name 1.3.1
           sha256sum "$RUNNER_TEMP/totk-native.apk" | tee "$RUNNER_TEMP/totk-native.apk.sha256"
           {
             echo "## Built APK"
-            echo "Version 1.3.0 (touch controls), signed with a throwaway CI key."
+            echo "Version 1.3.1 (touch controls), signed with a throwaway CI key."
             echo '```'
             cat "$RUNNER_TEMP/totk-native.apk.sha256"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: totk-native-touch-1.3.0
+          name: totk-native-touch-1.3.1
           path: |
             ${{ runner.temp }}/totk-native.apk
             ${{ runner.temp }}/totk-native.apk.sha256

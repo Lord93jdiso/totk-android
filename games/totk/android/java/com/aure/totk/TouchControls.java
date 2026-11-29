@@ -103,6 +103,8 @@ final class TouchControls {
             view.configure(mode, sensitivityScale, haptics, custom);
             view.invalidate();
         }
+        // The menu's Edit row works on a live game too: its flag is consumed here, after resume, without a restart.
+        if (editRequested && attached && view != null) { view.enterEdit(custom); editRequested = false; }
         if (!on) detach();
         else if (focused) attach();
     }
