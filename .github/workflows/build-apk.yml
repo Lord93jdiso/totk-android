@@ -27,6 +27,9 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
+          # setup-android installs into this folder as the runner user; recreate it with that user's ownership.
+          sudo mkdir -p /usr/local/lib/android
+          sudo chown "$(id -u):$(id -g)" /usr/local/lib/android
           sudo apt-get clean
           df -h
 
