@@ -71,10 +71,21 @@ both processes without a SharedPreferences cache. They contain no URL; changing 
 | Audio latency | Low / Balanced / Safe | `TOTK_AUDIO_PREFILL_MS=10` / `20` / `40` |
 | Rumble | Off / 25 / 50 / 75 / 100 / 150 / 200 / 300 / 400 % | `TOTK_RUMBLE=0`, or `TOTK_RUMBLE=1` + `TOTK_RUMBLE_GAIN=0.25`…`4.0` |
 | Motion controls | On / Off | `TOTK_GYRO=1` / `0` |
+| Touch controls | Off / On | nothing / `TOTK_TOUCH=1` |
+| Camera control | Right stick / Drag on screen | `TOTK_TOUCH_CAMERA=stick` / `drag` (only with touch controls on) |
+| Camera sensitivity | 0–100 | `TOTK_TOUCH_SENS=<value>` (0 → 0.25×, 50 → 1×, 100 → 4×; only with touch controls on) |
 | Game language | Device language / a language | `TOTK_LOCALE=<device's first language tag>` / `TOTK_LANG=<code>` (`en-US`, `ja`, `de`, `fr`, `es`, `it`, `nl`, `ru`, `ko`, `zh-Hans`, `zh-Hant`, `pt-BR`) |
 
 The exact `settings.env` of each benchmarked device profile is recorded in
 [benchmarks/baseline-1.0.0.json](benchmarks/baseline-1.0.0.json).
+
+Touch controls are off by default, so their absence from `settings.env` keeps the shipping behaviour. When on, the game
+process draws TOTKDroid's classic on-screen pad in a separate panel window (`TYPE_APPLICATION_PANEL`) over the
+NativeActivity surface: floating left stick, face buttons, shoulders, d-pad, −/+, stick clicks and either a floating
+right stick or a speed-driven drag camera. Presses shorter than one game frame are latched natively; a few fingers can
+hold buttons and a stick at once. With a physical controller connected the layer conceals itself and reappears at the
+next touch. The Java side reads these three keys from `settings.env` on every resume, so the menu can change them
+without restarting the game.
 
 Rumble defaults to 100 %; presets leave it alone, and existing stored choices are retained. Above 100 %, the game's
 rumble signal is amplified up to each motor's maximum; it cannot exceed the hardware's strength. Strong signals
