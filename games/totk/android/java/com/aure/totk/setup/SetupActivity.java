@@ -1108,7 +1108,7 @@ public final class SetupActivity extends Activity implements SetupService.Listen
             // Always available whatever screen the player is on: the game never exits, this menu just sits over it.
             Widgets.Action resume = new Widgets.Action(this, Strings.CONTINUE, true, v -> continueGame());
             resume.setTag("resume-game");
-            board.put(resume, 1860, 34, Widgets.Board.WRAP, Widgets.Board.WRAP, Widgets.Board.END, Widgets.Board.START);
+            board.put(resume, 1860, 8, Widgets.Board.WRAP, Widgets.Board.WRAP, Widgets.Board.END, Widgets.Board.START);
             if (primary == null) primary = resume;
         }
         getWindow().getDecorView().setKeepScreenOn(screen == Screen.INSTALL);
